@@ -1,0 +1,13 @@
+{
+  "schema_version": "tribo-jfo-v1",
+  "instance": "TRIBO-JFO-LIFT",
+  "K": 6,
+  "modes": [
+    {
+      "m": 0,
+      "n": 0,
+      "c": 1.0
+    }
+  ],
+  "notes": "Flat parallel surface h=1 (zero hydrodynamic lift)."
+}

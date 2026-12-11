@@ -1,0 +1,18 @@
+{
+  "schema_version": "tribo-jfo-v1",
+  "instance": "TRIBO-JFO-FRIC",
+  "K": 6,
+  "modes": [
+    {
+      "m": 0,
+      "n": 0,
+      "c": 1.75
+    },
+    {
+      "m": 1,
+      "n": 0,
+      "c": 0.75
+    }
+  ],
+  "notes": "1D bidirectional cosine h(x) = 1.75 + 0.75 cos(2 pi x)."
+}
