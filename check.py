@@ -45,6 +45,7 @@ import json
 import math
 import sys
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -55,8 +56,11 @@ LAMBDA_PARAM = 120.0
 P_AMBIENT = 0.2
 H_MIN_ALLOWED = 1.0
 H_MAX_ALLOWED = 2.5
+H_MIN_EXACT = Fraction(1, 1)
+H_MAX_EXACT = Fraction(5, 2)
 K_BAND = 6
-BOX_TOL = 1e-9
+CERT_MAX_DEPTH = 28
+CERT_MAX_BOXES = 40000
 
 N_PINNED = 128
 N_REFINE = 256
@@ -216,58 +220,416 @@ def _nelder_mead_2d(fn, x0: float, y0: float, step: float, max_iter: int = 80) -
     return float(simplex[0][0]), float(simplex[0][1]), float(vals[0])
 
 
+def _build_cheb_to_bernstein_exact(deg: int = K_BAND) -> List[List[Fraction]]:
+    """
+    Build exact (deg+1) x (deg+1) rational matrix M such that
+      T_m(2*s - 1) = sum_{j=0}^deg M[m][j] * B_{deg, j}(s)   for s in [0, 1].
+    """
+    T_u = [[Fraction(0)] * (deg + 1) for _ in range(deg + 1)]
+    T_u[0][0] = Fraction(1)
+    T_u[1][1] = Fraction(1)
+    for m in range(2, deg + 1):
+        for k in range(deg + 1):
+            if k >= 1:
+                T_u[m][k] += 2 * T_u[m - 1][k - 1]
+            T_u[m][k] -= T_u[m - 2][k]
+
+    P_s = [[Fraction(0)] * (deg + 1) for _ in range(deg + 1)]
+    for m in range(deg + 1):
+        for k in range(deg + 1):
+            if T_u[m][k] == 0:
+                continue
+            for r in range(k + 1):
+                coeff = math.comb(k, r) * (2 ** r) * ((-1) ** (k - r))
+                P_s[m][r] += T_u[m][k] * coeff
+
+    M = [[Fraction(0)] * (deg + 1) for _ in range(deg + 1)]
+    for m in range(deg + 1):
+        for r in range(deg + 1):
+            if P_s[m][r] == 0:
+                continue
+            denom = math.comb(deg, r)
+            for j in range(r, deg + 1):
+                M[m][j] += P_s[m][r] * Fraction(math.comb(j, r), denom)
+    return M
+
+
+CHEB_TO_BERN_EXACT: List[List[Fraction]] = _build_cheb_to_bernstein_exact(K_BAND)
+
+
+def _eval_poly_uv_exact(
+    m_arr: np.ndarray, n_arr: np.ndarray, c_fracs: List[Fraction], u: Fraction, v: Fraction
+) -> Fraction:
+    """Exact rational evaluation of P(u, v) = sum c_{m,n} T_m(u) T_n(v)."""
+    Tu = [Fraction(1), u]
+    Tv = [Fraction(1), v]
+    for _ in range(2, K_BAND + 1):
+        Tu.append(2 * u * Tu[-1] - Tu[-2])
+        Tv.append(2 * v * Tv[-1] - Tv[-2])
+    total = Fraction(0)
+    for m, n, cf in zip(m_arr, n_arr, c_fracs):
+        total += cf * Tu[int(m)] * Tv[int(n)]
+    return total
+
+
+def _de_casteljau_split_1d(B: np.ndarray, axis: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Vectorized midpoint De Casteljau subdivision along a degree-K Bernstein axis."""
+    X = np.moveaxis(B, axis, -1)
+    d = X.shape[-1] - 1
+    left = np.empty_like(X)
+    right = np.empty_like(X)
+    cur = X.copy()
+    left[..., 0] = cur[..., 0]
+    right[..., d] = cur[..., d]
+    for r in range(1, d + 1):
+        cur = 0.5 * (cur[..., :-1] + cur[..., 1:])
+        left[..., r] = cur[..., 0]
+        right[..., d - r] = cur[..., -1]
+    return np.moveaxis(left, -1, axis), np.moveaxis(right, -1, axis)
+
+
+def _uv_to_xy(u: float, v: float) -> List[float]:
+    return [
+        math.acos(max(-1.0, min(1.0, u))) / (2.0 * math.pi),
+        math.acos(max(-1.0, min(1.0, v))) / (2.0 * math.pi),
+    ]
+
+
 def verify_continuous_bounds(
     m_arr: np.ndarray, n_arr: np.ndarray, c_arr: np.ndarray
 ) -> Dict[str, Any]:
     """
-    Certify 1.0 <= h(x, y) <= 2.5 continuously on Omega = T^1 x [0, 1]
-    (by exact 4-fold symmetry, extrema occur on [0, 0.5]^2):
-      1. Dense 257 x 257 grid scan on [0, 0.5]^2.
-      2. Deterministic 2D Nelder–Mead local refinement from top 8 separated
-         minima and top 8 separated maxima.
+    Certified global thickness check for 1.0 <= h(x, y) <= 2.5 on Omega = T^1 x [0, 1]
+    with ZERO tolerance slack.
+
+    Under u = cos(2*pi*x) in [-1, 1], v = cos(2*pi*y) in [-1, 1],
+      h(x, y) = P(u, v) = sum c_{m,n} T_m(u) T_n(v)
+    is an exact bivariate polynomial of bidegree (K, K) = (6, 6).
+      1. Convert exact IEEE-754 rational coefficients c_{m,n} into the exact rational
+         Bernstein control net B0 on (s, t) = ((u+1)/2, (v+1)/2) in [0, 1]^2.
+      2. Depth-0 exact rational fast path: if min(B0) >= 1 and max(B0) <= 5/2 in
+         exact Fraction arithmetic, certify immediately with 0 subdivisions.
+      3. Otherwise run vectorized outward-rounded De Casteljau Bernstein branch-and-bound:
+         every active box carries a rigorous scalar error radius `rad` bounding the
+         exact rational Bernstein net (`|B_exact - B_mid| <= rad`).
+         - A box is pruned ONLY when `min(B_mid) - rad >= 1.0` AND `max(B_mid) + rad <= 2.5`.
+         - If any exact dyadic box corner violates [1.0, 2.5] in exact Fraction arithmetic,
+           immediately refute with an exact witness coordinate and value.
+         - Fail-closed: `bounds_ok` is True ONLY if the entire domain [-1, 1]^2 is pruned.
     """
-    n_scan = 257
-    grid = np.linspace(0.0, 0.5, n_scan)
-    H = eval_h_grid(m_arr, n_arr, c_arr, grid, grid)
-    step = 0.5 / (n_scan - 1)
+    deg = K_BAND
+    n_ctrl = deg + 1
+    c_fracs = [Fraction(float(c)) for c in c_arr]
 
-    def pick_seeds(arr: np.ndarray, find_max: bool, k: int = 8) -> List[Tuple[float, float]]:
-        flat = arr.ravel()
-        order = np.argsort(-flat if find_max else flat)
-        seeds: List[Tuple[float, float]] = []
-        min_sep2 = (0.04) ** 2
-        for idx in order:
-            i, j = divmod(int(idx), n_scan)
-            x, y = float(grid[i]), float(grid[j])
-            if all((x - sx) ** 2 + (y - sy) ** 2 >= min_sep2 for sx, sy in seeds):
-                seeds.append((x, y))
-                if len(seeds) >= k:
-                    break
-        return seeds
+    C = [[Fraction(0)] * n_ctrl for _ in range(n_ctrl)]
+    for m, n, cf in zip(m_arr, n_arr, c_fracs):
+        C[int(m)][int(n)] += cf
 
-    min_val = float(np.min(H))
-    min_ij = np.unravel_index(int(np.argmin(H)), H.shape)
-    min_xy = (float(grid[min_ij[0]]), float(grid[min_ij[1]]))
-    for sx, sy in pick_seeds(H, find_max=False):
-        rx, ry, rv = _nelder_mead_2d(lambda x, y: eval_h_scalar(m_arr, n_arr, c_arr, x, y), sx, sy, step)
-        if rv < min_val:
-            min_val, min_xy = rv, (rx, ry)
+    is_1d_u = all(int(n) == 0 for n in n_arr)
+    is_1d_v = all(int(m) == 0 for m in m_arr)
 
-    max_val = float(np.max(H))
-    max_ij = np.unravel_index(int(np.argmax(H)), H.shape)
-    max_xy = (float(grid[max_ij[0]]), float(grid[max_ij[1]]))
-    for sx, sy in pick_seeds(H, find_max=True):
-        rx, ry, rv = _nelder_mead_2d(lambda x, y: -eval_h_scalar(m_arr, n_arr, c_arr, x, y), sx, sy, step)
-        if -rv > max_val:
-            max_val, max_xy = -rv, (rx, ry)
+    if is_1d_u:
+        B0_exact = [sum(CHEB_TO_BERN_EXACT[m][i] * C[m][0] for m in range(n_ctrl)) for i in range(n_ctrl)]
+        b0_min_f, b0_max_f = min(B0_exact), max(B0_exact)
+        if b0_min_f >= H_MIN_EXACT and b0_max_f <= H_MAX_EXACT:
+            # Find tight sample endpoints in exact Fraction arithmetic
+            u_vals = [Fraction(-1), Fraction(1)]
+            e_vals = [_eval_poly_uv_exact(m_arr, n_arr, c_fracs, u, Fraction(1)) for u in u_vals]
+            lo_i = 0 if e_vals[0] <= e_vals[1] else 1
+            hi_i = 0 if e_vals[0] >= e_vals[1] else 1
+            return {
+                "bounds_ok": True,
+                "status": "certified_exact_depth0",
+                "method": "exact_chebyshev_bernstein_branch_and_bound",
+                "cert_h_min_lo": float(b0_min_f),
+                "cert_h_max_hi": float(b0_max_f),
+                "h_min": float(e_vals[lo_i]),
+                "h_min_xy": _uv_to_xy(float(u_vals[lo_i]), 1.0),
+                "h_max": float(e_vals[hi_i]),
+                "h_max_xy": _uv_to_xy(float(u_vals[hi_i]), 1.0),
+                "max_depth_used": 0,
+                "boxes_processed": 1,
+            }
+        B_mid = np.array([[float(x) for x in B0_exact]], dtype=np.float64)
+        rad0 = max(abs(Fraction(float(x)) - x) for x in B0_exact)
+        rad = np.array([float(rad0) * 1.01 + 1e-300], dtype=np.float64)
+        boxes = np.array([[0.0, 1.0]], dtype=np.float64)
+        is_1d = True
+        dim_axis = "u"
+    elif is_1d_v:
+        B0_exact = [sum(CHEB_TO_BERN_EXACT[n][j] * C[0][n] for n in range(n_ctrl)) for j in range(n_ctrl)]
+        b0_min_f, b0_max_f = min(B0_exact), max(B0_exact)
+        if b0_min_f >= H_MIN_EXACT and b0_max_f <= H_MAX_EXACT:
+            v_vals = [Fraction(-1), Fraction(1)]
+            e_vals = [_eval_poly_uv_exact(m_arr, n_arr, c_fracs, Fraction(1), v) for v in v_vals]
+            lo_i = 0 if e_vals[0] <= e_vals[1] else 1
+            hi_i = 0 if e_vals[0] >= e_vals[1] else 1
+            return {
+                "bounds_ok": True,
+                "status": "certified_exact_depth0",
+                "method": "exact_chebyshev_bernstein_branch_and_bound",
+                "cert_h_min_lo": float(b0_min_f),
+                "cert_h_max_hi": float(b0_max_f),
+                "h_min": float(e_vals[lo_i]),
+                "h_min_xy": _uv_to_xy(1.0, float(v_vals[lo_i])),
+                "h_max": float(e_vals[hi_i]),
+                "h_max_xy": _uv_to_xy(1.0, float(v_vals[hi_i])),
+                "max_depth_used": 0,
+                "boxes_processed": 1,
+            }
+        B_mid = np.array([[float(x) for x in B0_exact]], dtype=np.float64)
+        rad0 = max(abs(Fraction(float(x)) - x) for x in B0_exact)
+        rad = np.array([float(rad0) * 1.01 + 1e-300], dtype=np.float64)
+        boxes = np.array([[0.0, 1.0]], dtype=np.float64)
+        is_1d = True
+        dim_axis = "v"
+    else:
+        T = [[sum(CHEB_TO_BERN_EXACT[m][i] * C[m][n] for m in range(n_ctrl)) for n in range(n_ctrl)] for i in range(n_ctrl)]
+        B0 = [[sum(T[i][n] * CHEB_TO_BERN_EXACT[n][j] for n in range(n_ctrl)) for j in range(n_ctrl)] for i in range(n_ctrl)]
+        flat_B0 = [B0[i][j] for i in range(n_ctrl) for j in range(n_ctrl)]
+        b0_min_f, b0_max_f = min(flat_B0), max(flat_B0)
+        if b0_min_f >= H_MIN_EXACT and b0_max_f <= H_MAX_EXACT:
+            corners_uv = [(Fraction(-1), Fraction(-1)), (Fraction(-1), Fraction(1)), (Fraction(1), Fraction(-1)), (Fraction(1), Fraction(1))]
+            e_vals = [_eval_poly_uv_exact(m_arr, n_arr, c_fracs, u, v) for u, v in corners_uv]
+            lo_i = min(range(4), key=lambda i: e_vals[i])
+            hi_i = max(range(4), key=lambda i: e_vals[i])
+            return {
+                "bounds_ok": True,
+                "status": "certified_exact_depth0",
+                "method": "exact_chebyshev_bernstein_branch_and_bound",
+                "cert_h_min_lo": float(b0_min_f),
+                "cert_h_max_hi": float(b0_max_f),
+                "h_min": float(e_vals[lo_i]),
+                "h_min_xy": _uv_to_xy(float(corners_uv[lo_i][0]), float(corners_uv[lo_i][1])),
+                "h_max": float(e_vals[hi_i]),
+                "h_max_xy": _uv_to_xy(float(corners_uv[hi_i][0]), float(corners_uv[hi_i][1])),
+                "max_depth_used": 0,
+                "boxes_processed": 1,
+            }
+        B_mid = np.array([[[float(B0[i][j]) for j in range(n_ctrl)] for i in range(n_ctrl)]], dtype=np.float64)
+        rad0 = max(abs(Fraction(float(x)) - x) for x in flat_B0)
+        rad = np.array([float(rad0) * 1.01 + 1e-300], dtype=np.float64)
+        boxes = np.array([[0.0, 1.0, 0.0, 1.0]], dtype=np.float64)
+        is_1d = False
+        dim_axis = "uv"
 
-    ok = (min_val >= H_MIN_ALLOWED - BOX_TOL) and (max_val <= H_MAX_ALLOWED + BOX_TOL)
+    if not np.all(np.isfinite(B_mid)) or not np.all(np.isfinite(rad)):
+        return {
+            "bounds_ok": False,
+            "status": "non_finite_bernstein",
+            "method": "exact_chebyshev_bernstein_branch_and_bound",
+            "h_min": float("nan"),
+            "h_max": float("nan"),
+        }
+
+    # Strict IEEE-754 float64 rounding envelope per De Casteljau averaging level:
+    # fl(0.5*(a+b)) has error <= 2^-53 * max(|a|,|b|) + 2^-1074; EPS_STEP = 2.5e-16 > 2 * 2^-53.
+    EPS_STEP = 2.5e-16
+    RAD_INFLATE = 1.0 + 1e-12
+
+    cert_lo_global = float("inf")
+    cert_hi_global = float("-inf")
+    best_min_val = float("inf")
+    best_min_uv = (1.0, 1.0)
+    best_max_val = float("-inf")
+    best_max_uv = (1.0, 1.0)
+    total_processed = 0
+
+    for depth in range(CERT_MAX_DEPTH + 1):
+        n_cur = B_mid.shape[0]
+        total_processed += n_cur
+
+        if is_1d:
+            b_min = np.min(B_mid, axis=1) - rad
+            b_max = np.max(B_mid, axis=1) + rad
+            c0 = B_mid[:, 0]
+            c1 = B_mid[:, deg]
+            viol_lo = ((c0 + rad) < H_MIN_ALLOWED) | ((c1 + rad) < H_MIN_ALLOWED)
+            viol_hi = ((c0 - rad) > H_MAX_ALLOWED) | ((c1 - rad) > H_MAX_ALLOWED)
+
+            i0 = int(np.argmin(c0))
+            i1 = int(np.argmin(c1))
+            for val, s_pt in ((float(c0[i0]), float(boxes[i0, 0])), (float(c1[i1]), float(boxes[i1, 1]))):
+                if val < best_min_val:
+                    best_min_val = val
+                    u_pt = 2.0 * s_pt - 1.0
+                    best_min_uv = (u_pt, 1.0) if dim_axis == "u" else (1.0, u_pt)
+            j0 = int(np.argmax(c0))
+            j1 = int(np.argmax(c1))
+            for val, s_pt in ((float(c0[j0]), float(boxes[j0, 0])), (float(c1[j1]), float(boxes[j1, 1]))):
+                if val > best_max_val:
+                    best_max_val = val
+                    u_pt = 2.0 * s_pt - 1.0
+                    best_max_uv = (u_pt, 1.0) if dim_axis == "u" else (1.0, u_pt)
+        else:
+            b_min = np.min(B_mid, axis=(1, 2)) - rad
+            b_max = np.max(B_mid, axis=(1, 2)) + rad
+            corners = np.stack([B_mid[:, 0, 0], B_mid[:, 0, deg], B_mid[:, deg, 0], B_mid[:, deg, deg]], axis=1)
+            c_min = np.min(corners, axis=1)
+            c_max = np.max(corners, axis=1)
+            viol_lo = (c_min + rad) < H_MIN_ALLOWED
+            viol_hi = (c_max - rad) > H_MAX_ALLOWED
+
+            i_min = int(np.argmin(c_min))
+            if float(c_min[i_min]) < best_min_val:
+                best_min_val = float(c_min[i_min])
+                k = int(np.argmin(corners[i_min]))
+                s_pt = float(boxes[i_min, 0 if k < 2 else 1])
+                t_pt = float(boxes[i_min, 2 if (k % 2 == 0) else 3])
+                best_min_uv = (2.0 * s_pt - 1.0, 2.0 * t_pt - 1.0)
+            i_max = int(np.argmax(c_max))
+            if float(c_max[i_max]) > best_max_val:
+                best_max_val = float(c_max[i_max])
+                k = int(np.argmax(corners[i_max]))
+                s_pt = float(boxes[i_max, 0 if k < 2 else 1])
+                t_pt = float(boxes[i_max, 2 if (k % 2 == 0) else 3])
+                best_max_uv = (2.0 * s_pt - 1.0, 2.0 * t_pt - 1.0)
+
+        # Exact-Fraction refutation check on any violating dyadic corner
+        if np.any(viol_lo):
+            idx_v = int(np.where(viol_lo)[0][0])
+            if is_1d:
+                s_pt = float(boxes[idx_v, 0] if c0[idx_v] <= c1[idx_v] else boxes[idx_v, 1])
+                uv = (2.0 * s_pt - 1.0, 1.0) if dim_axis == "u" else (1.0, 2.0 * s_pt - 1.0)
+            else:
+                k = int(np.argmin(corners[idx_v]))
+                s_pt = float(boxes[idx_v, 0 if k < 2 else 1])
+                t_pt = float(boxes[idx_v, 2 if (k % 2 == 0) else 3])
+                uv = (2.0 * s_pt - 1.0, 2.0 * t_pt - 1.0)
+            exact_v = _eval_poly_uv_exact(m_arr, n_arr, c_fracs, Fraction(uv[0]), Fraction(uv[1]))
+            if exact_v < H_MIN_EXACT:
+                return {
+                    "bounds_ok": False,
+                    "status": "refuted_lower",
+                    "method": "exact_chebyshev_bernstein_branch_and_bound",
+                    "h_min": float(exact_v),
+                    "h_min_xy": _uv_to_xy(uv[0], uv[1]),
+                    "h_max": best_max_val,
+                    "h_max_xy": _uv_to_xy(best_max_uv[0], best_max_uv[1]),
+                    "witness_uv": [uv[0], uv[1]],
+                    "witness_exact": str(exact_v),
+                    "max_depth_used": depth,
+                    "boxes_processed": total_processed,
+                }
+
+        if np.any(viol_hi):
+            idx_v = int(np.where(viol_hi)[0][0])
+            if is_1d:
+                s_pt = float(boxes[idx_v, 0] if c0[idx_v] >= c1[idx_v] else boxes[idx_v, 1])
+                uv = (2.0 * s_pt - 1.0, 1.0) if dim_axis == "u" else (1.0, 2.0 * s_pt - 1.0)
+            else:
+                k = int(np.argmax(corners[idx_v]))
+                s_pt = float(boxes[idx_v, 0 if k < 2 else 1])
+                t_pt = float(boxes[idx_v, 2 if (k % 2 == 0) else 3])
+                uv = (2.0 * s_pt - 1.0, 2.0 * t_pt - 1.0)
+            exact_v = _eval_poly_uv_exact(m_arr, n_arr, c_fracs, Fraction(uv[0]), Fraction(uv[1]))
+            if exact_v > H_MAX_EXACT:
+                return {
+                    "bounds_ok": False,
+                    "status": "refuted_upper",
+                    "method": "exact_chebyshev_bernstein_branch_and_bound",
+                    "h_min": best_min_val,
+                    "h_min_xy": _uv_to_xy(best_min_uv[0], best_min_uv[1]),
+                    "h_max": float(exact_v),
+                    "h_max_xy": _uv_to_xy(uv[0], uv[1]),
+                    "witness_uv": [uv[0], uv[1]],
+                    "witness_exact": str(exact_v),
+                    "max_depth_used": depth,
+                    "boxes_processed": total_processed,
+                }
+
+        # Prune boxes rigorously enclosed in [1.0, 2.5] with ZERO tolerance slack
+        safe = (b_min >= H_MIN_ALLOWED) & (b_max <= H_MAX_ALLOWED)
+        if np.any(safe):
+            cert_lo_global = min(cert_lo_global, float(np.min(b_min[safe])))
+            cert_hi_global = max(cert_hi_global, float(np.max(b_max[safe])))
+
+        keep = ~safe
+        if not np.any(keep):
+            # Local polish of reported witness coordinates (strictly inside certified [cert_lo, cert_hi])
+            min_xy_init = _uv_to_xy(best_min_uv[0], best_min_uv[1])
+            max_xy_init = _uv_to_xy(best_max_uv[0], best_max_uv[1])
+            rx, ry, rv = _nelder_mead_2d(
+                lambda x, y: eval_h_scalar(m_arr, n_arr, c_arr, x, y), min_xy_init[0], min_xy_init[1], 1e-3
+            )
+            if rv < best_min_val:
+                best_min_val, min_xy_final = max(rv, cert_lo_global), [rx, ry]
+            else:
+                min_xy_final = min_xy_init
+            rx2, ry2, rv2 = _nelder_mead_2d(
+                lambda x, y: -eval_h_scalar(m_arr, n_arr, c_arr, x, y), max_xy_init[0], max_xy_init[1], 1e-3
+            )
+            if -rv2 > best_max_val:
+                best_max_val, max_xy_final = min(-rv2, cert_hi_global), [rx2, ry2]
+            else:
+                max_xy_final = max_xy_init
+            assert cert_lo_global >= H_MIN_ALLOWED and cert_hi_global <= H_MAX_ALLOWED
+            return {
+                "bounds_ok": True,
+                "status": "certified",
+                "method": "exact_chebyshev_bernstein_branch_and_bound",
+                "cert_h_min_lo": cert_lo_global,
+                "cert_h_max_hi": cert_hi_global,
+                "h_min": best_min_val,
+                "h_min_xy": min_xy_final,
+                "h_max": best_max_val,
+                "h_max_xy": max_xy_final,
+                "max_depth_used": depth,
+                "boxes_processed": total_processed,
+            }
+
+        B_mid = B_mid[keep]
+        rad = rad[keep]
+        boxes = boxes[keep]
+
+        if depth == CERT_MAX_DEPTH or B_mid.shape[0] > CERT_MAX_BOXES:
+            return {
+                "bounds_ok": False,
+                "status": "uncertified_budget_exhausted",
+                "method": "exact_chebyshev_bernstein_branch_and_bound",
+                "cert_h_min_lo": min(cert_lo_global, float(np.min(b_min[keep]))),
+                "cert_h_max_hi": max(cert_hi_global, float(np.max(b_max[keep]))),
+                "h_min": best_min_val,
+                "h_min_xy": _uv_to_xy(best_min_uv[0], best_min_uv[1]),
+                "h_max": best_max_val,
+                "h_max_xy": _uv_to_xy(best_max_uv[0], best_max_uv[1]),
+                "max_depth_used": depth,
+                "boxes_processed": total_processed,
+                "remaining_boxes": int(B_mid.shape[0]),
+            }
+
+        if is_1d:
+            max_abs = np.max(np.abs(B_mid), axis=1)
+            B_L, B_R = _de_casteljau_split_1d(B_mid, axis=1)
+            rad_new = (rad + float(deg) * EPS_STEP * max_abs + 1e-299) * RAD_INFLATE
+            s_mid = 0.5 * (boxes[:, 0] + boxes[:, 1])
+            boxes_L = np.stack([boxes[:, 0], s_mid], axis=1)
+            boxes_R = np.stack([s_mid, boxes[:, 1]], axis=1)
+            B_mid = np.concatenate([B_L, B_R], axis=0)
+            rad = np.concatenate([rad_new, rad_new], axis=0)
+            boxes = np.concatenate([boxes_L, boxes_R], axis=0)
+        else:
+            max_abs = np.max(np.abs(B_mid), axis=(1, 2))
+            B_L, B_R = _de_casteljau_split_1d(B_mid, axis=1)
+            B_LL, B_LU = _de_casteljau_split_1d(B_L, axis=2)
+            B_RL, B_RU = _de_casteljau_split_1d(B_R, axis=2)
+            rad_new = (rad + float(2 * deg) * EPS_STEP * max_abs + 1e-298) * RAD_INFLATE
+            s_mid = 0.5 * (boxes[:, 0] + boxes[:, 1])
+            t_mid = 0.5 * (boxes[:, 2] + boxes[:, 3])
+            b_LL = np.stack([boxes[:, 0], s_mid, boxes[:, 2], t_mid], axis=1)
+            b_LU = np.stack([boxes[:, 0], s_mid, t_mid, boxes[:, 3]], axis=1)
+            b_RL = np.stack([s_mid, boxes[:, 1], boxes[:, 2], t_mid], axis=1)
+            b_RU = np.stack([s_mid, boxes[:, 1], t_mid, boxes[:, 3]], axis=1)
+            B_mid = np.concatenate([B_LL, B_LU, B_RL, B_RU], axis=0)
+            rad = np.concatenate([rad_new, rad_new, rad_new, rad_new], axis=0)
+            boxes = np.concatenate([b_LL, b_LU, b_RL, b_RU], axis=0)
+
     return {
-        "bounds_ok": bool(ok),
-        "h_min": min_val,
-        "h_min_xy": [min_xy[0], min_xy[1]],
-        "h_max": max_val,
-        "h_max_xy": [max_xy[0], max_xy[1]],
+        "bounds_ok": False,
+        "status": "uncertified_budget_exhausted",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "h_min": best_min_val,
+        "h_max": best_max_val,
     }
 
 
@@ -563,15 +925,24 @@ def check_submission(data: Any, sha256_hex: str = "", force_refine: bool = False
     bounds = verify_continuous_bounds(m_arr, n_arr, c_arr)
 
     if not bounds["bounds_ok"]:
+        status = bounds.get("status", "failed")
+        if status == "uncertified_budget_exhausted":
+            reason = (
+                f"Global film-thickness box [{H_MIN_ALLOWED}, {H_MAX_ALLOWED}] could not be certified "
+                f"within subdivision budget (certified enclosure [{bounds.get('cert_h_min_lo', float('nan')):.12f}, "
+                f"{bounds.get('cert_h_max_hi', float('nan')):.12f}]; shrink slightly into the interior if touching tangentially)."
+            )
+        else:
+            reason = (
+                f"Certified global film-thickness box violated ({status}): "
+                f"h_min={bounds['h_min']:.12f} (must be >= {H_MIN_ALLOWED}), "
+                f"h_max={bounds['h_max']:.12f} (must be <= {H_MAX_ALLOWED})."
+            )
         return {
             "schema_version": SCHEMA_VERSION,
             "instance": instance,
             "valid": False,
-            "reason": (
-                f"Continuous film-thickness box violated: "
-                f"h_min={bounds['h_min']:.9f} (must be >= {H_MIN_ALLOWED}), "
-                f"h_max={bounds['h_max']:.9f} (must be <= {H_MAX_ALLOWED})."
-            ),
+            "reason": reason,
             "sha256": sha256_hex,
             "n_modes": int(len(c_arr)),
             "bounds": bounds,
@@ -681,11 +1052,33 @@ def run_selftest() -> Dict[str, Any]:
     )
     assert abs(s_rev["W_net"] - v_cos["W_net"]) < 1e-10 and abs(s_rev["F"] - v_cos["F"]) < 1e-10
 
-    # 3. Continuous box violation must be rejected
+    # 3. Continuous box violation must be rejected (including narrow sub-grid dip!)
     bad_box = {"schema_version": SCHEMA_VERSION, "instance": "TRIBO-JFO-LIFT", "K": K_BAND,
                "modes": [{"m": 0, "n": 0, "c": 1.75}, {"m": 1, "n": 0, "c": 0.80}]}
     v_bad = check_submission(bad_box)
     assert not v_bad["valid"]
+
+    # 4. Narrow sub-grid dip: h = 1 + (1 - t^2)((t - 1/160)^2 - 1/40000), t = cos(2*pi*x)
+    #    Exact min at t = 1/160 is 0.9999750009765625 < 1.0, invisible to a 257-pt grid scan!
+    a0 = 1.0 + 9.0 / 640000.0
+    a1 = -1.0 / 80.0
+    a2 = 1.0 - 9.0 / 640000.0
+    a3 = 1.0 / 80.0
+    a4 = -1.0
+    narrow_dip = {
+        "schema_version": SCHEMA_VERSION,
+        "instance": "TRIBO-JFO-LIFT",
+        "K": K_BAND,
+        "modes": [
+            {"m": 0, "n": 0, "c": a0 + 0.5 * a2 + 0.375 * a4},
+            {"m": 1, "n": 0, "c": a1 + 0.75 * a3},
+            {"m": 2, "n": 0, "c": 0.5 * a2 + 0.5 * a4},
+            {"m": 3, "n": 0, "c": 0.25 * a3},
+            {"m": 4, "n": 0, "c": 0.125 * a4},
+        ],
+    }
+    v_dip = check_submission(narrow_dip)
+    assert not v_dip["valid"] and v_dip["bounds"]["status"] == "refuted_lower" and v_dip["bounds"]["h_min"] < 1.0
 
     return {
         "selftest": "PASS",
@@ -695,6 +1088,7 @@ def run_selftest() -> Dict[str, Any]:
         "cos1d_res_inf": v_cos["res_inf"],
         "cos1d_energy_rel_err": v_cos["energy_rel_err"],
         "reversal_diff": abs(s_rev["W_net"] - v_cos["W_net"]),
+        "narrow_dip_refuted_h_min": v_dip["bounds"]["h_min"],
     }
 
 

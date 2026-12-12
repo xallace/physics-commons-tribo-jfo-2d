@@ -24,16 +24,22 @@
   "newton_iters": 10,
   "bounds": {
     "bounds_ok": true,
-    "h_min": 1.000005,
+    "status": "certified",
+    "method": "exact_chebyshev_bernstein_branch_and_bound",
+    "cert_h_min_lo": 1.0000005599151989,
+    "cert_h_max_hi": 2.499996092625134,
+    "h_min": 1.0000050000000005,
     "h_min_xy": [
-      0.28522519022226334,
+      0.2852251945536393,
       0.0
     ],
-    "h_max": 2.499995,
+    "h_max": 2.4999950000000006,
     "h_max_xy": [
       0.5,
-      0.04557180680038542
-    ]
+      0.045571809510608685
+    ],
+    "max_depth_used": 10,
+    "boxes_processed": 169
   },
   "refine_256": {
     "N": 256,

@@ -28,16 +28,22 @@
       "newton_iters": 1,
       "bounds": {
         "bounds_ok": true,
+        "status": "certified_exact_depth0",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0,
+        "cert_h_max_hi": 1.0,
         "h_min": 1.0,
         "h_min_xy": [
-          0.0,
+          0.5,
           0.0
         ],
         "h_max": 1.0,
         "h_max_xy": [
-          0.0,
+          0.5,
           0.0
-        ]
+        ],
+        "max_depth_used": 0,
+        "boxes_processed": 1
       }
     }
   },
@@ -70,16 +76,22 @@
       "newton_iters": 10,
       "bounds": {
         "bounds_ok": true,
+        "status": "certified",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.000000541651694,
+        "cert_h_max_hi": 2.499998378403074,
         "h_min": 1.0000019999999998,
         "h_min_xy": [
-          0.3589334324694591,
-          0.08942598083255202
+          0.3589334322406741,
+          0.08942598076429127
         ],
         "h_max": 2.499998,
         "h_max_xy": [
-          0.31215099776839134,
-          0.3121509939835423
-        ]
+          0.3121509976496564,
+          0.31215099395014534
+        ],
+        "max_depth_used": 10,
+        "boxes_processed": 269
       }
     }
   },
@@ -112,6 +124,10 @@
       "newton_iters": 8,
       "bounds": {
         "bounds_ok": true,
+        "status": "certified_exact_depth0",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0,
+        "cert_h_max_hi": 2.5,
         "h_min": 1.0,
         "h_min_xy": [
           0.5,
@@ -121,7 +137,9 @@
         "h_max_xy": [
           0.0,
           0.0
-        ]
+        ],
+        "max_depth_used": 0,
+        "boxes_processed": 1
       }
     }
   },
@@ -154,21 +172,27 @@
       "newton_iters": 7,
       "bounds": {
         "bounds_ok": true,
-        "h_min": 1.000002,
+        "status": "certified",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0000018084866642,
+        "cert_h_max_hi": 2.499998464593882,
+        "h_min": 1.0000020000000007,
         "h_min_xy": [
-          0.2885894254069219,
+          0.2885894252164247,
           0.0
         ],
-        "h_max": 2.4999980000000006,
+        "h_max": 2.4999979999999997,
         "h_max_xy": [
-          0.22037792403716594,
+          0.2203779215564649,
           0.5
-        ]
+        ],
+        "max_depth_used": 10,
+        "boxes_processed": 89
       }
     }
   },
   {
-    "label": "Optimized $K=2$ (5 modes)",
+    "label": "Optimized $K=2$ (6 modes)",
     "path": "baseline/trig_k2_lift.json",
     "verdict": {
       "schema_version": "tribo-jfo-v1",
@@ -196,16 +220,22 @@
       "newton_iters": 8,
       "bounds": {
         "bounds_ok": true,
-        "h_min": 1.0000049999999998,
+        "status": "certified",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0000041328720382,
+        "cert_h_max_hi": 2.499997539205339,
+        "h_min": 1.000005,
         "h_min_xy": [
-          0.4250180281550076,
-          0.0
+          0.4250180319567418,
+          2.896785736083985e-08
         ],
         "h_max": 2.499995,
         "h_max_xy": [
           0.0,
-          0.13717374732664211
-        ]
+          0.13717367021997984
+        ],
+        "max_depth_used": 7,
+        "boxes_processed": 57
       }
     }
   },
@@ -238,16 +268,22 @@
       "newton_iters": 10,
       "bounds": {
         "bounds_ok": true,
-        "h_min": 1.000005,
+        "status": "certified",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0000005599151989,
+        "cert_h_max_hi": 2.499996092625134,
+        "h_min": 1.0000050000000005,
         "h_min_xy": [
-          0.28522519022226334,
+          0.2852251945536393,
           0.0
         ],
-        "h_max": 2.499995,
+        "h_max": 2.4999950000000006,
         "h_max_xy": [
           0.5,
-          0.04557180680038542
-        ]
+          0.045571809510608685
+        ],
+        "max_depth_used": 10,
+        "boxes_processed": 169
       },
       "refine_256": {
         "N": 256,
@@ -293,16 +329,22 @@
       "newton_iters": 10,
       "bounds": {
         "bounds_ok": true,
+        "status": "certified",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.000000541651694,
+        "cert_h_max_hi": 2.499998378403074,
         "h_min": 1.0000019999999998,
         "h_min_xy": [
-          0.3589334324694591,
-          0.08942598083255202
+          0.3589334322406741,
+          0.08942598076429127
         ],
         "h_max": 2.499998,
         "h_max_xy": [
-          0.31215099776839134,
-          0.3121509939835423
-        ]
+          0.3121509976496564,
+          0.31215099395014534
+        ],
+        "max_depth_used": 10,
+        "boxes_processed": 269
       }
     }
   },
@@ -335,6 +377,10 @@
       "newton_iters": 8,
       "bounds": {
         "bounds_ok": true,
+        "status": "certified_exact_depth0",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0,
+        "cert_h_max_hi": 2.5,
         "h_min": 1.0,
         "h_min_xy": [
           0.5,
@@ -344,7 +390,9 @@
         "h_max_xy": [
           0.0,
           0.0
-        ]
+        ],
+        "max_depth_used": 0,
+        "boxes_processed": 1
       }
     }
   },
@@ -377,21 +425,27 @@
       "newton_iters": 7,
       "bounds": {
         "bounds_ok": true,
-        "h_min": 1.000002,
+        "status": "certified",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0000018084866642,
+        "cert_h_max_hi": 2.499998464593882,
+        "h_min": 1.0000020000000007,
         "h_min_xy": [
-          0.2885894254069219,
+          0.2885894252164247,
           0.0
         ],
-        "h_max": 2.4999980000000006,
+        "h_max": 2.4999979999999997,
         "h_max_xy": [
-          0.22037792403716594,
+          0.2203779215564649,
           0.5
-        ]
+        ],
+        "max_depth_used": 10,
+        "boxes_processed": 89
       }
     }
   },
   {
-    "label": "Optimized $K=2$ (5 modes)",
+    "label": "Optimized $K=2$ (6 modes)",
     "path": "baseline/trig_k2_fric.json",
     "verdict": {
       "schema_version": "tribo-jfo-v1",
@@ -419,6 +473,10 @@
       "newton_iters": 8,
       "bounds": {
         "bounds_ok": true,
+        "status": "certified",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0000049999999923,
+        "cert_h_max_hi": 2.499996539362358,
         "h_min": 1.000005,
         "h_min_xy": [
           0.0,
@@ -427,8 +485,10 @@
         "h_max": 2.499995,
         "h_max_xy": [
           0.5,
-          0.1180525562597019
-        ]
+          0.11805259172876886
+        ],
+        "max_depth_used": 3,
+        "boxes_processed": 13
       }
     }
   },
@@ -461,16 +521,22 @@
       "newton_iters": 8,
       "bounds": {
         "bounds_ok": true,
-        "h_min": 1.0000050000000003,
+        "status": "certified",
+        "method": "exact_chebyshev_bernstein_branch_and_bound",
+        "cert_h_min_lo": 1.0000026242516855,
+        "cert_h_max_hi": 2.4999987425764276,
+        "h_min": 1.0000050000000005,
         "h_min_xy": [
-          0.2594245094805956,
-          0.0
+          0.25942450931529015,
+          3.4380263969069348e-09
         ],
-        "h_max": 2.4999949999999997,
+        "h_max": 2.4999949999999993,
         "h_max_xy": [
           0.5,
-          0.03966902244671608
-        ]
+          0.0396690238014772
+        ],
+        "max_depth_used": 8,
+        "boxes_processed": 193
       },
       "refine_256": {
         "N": 256,

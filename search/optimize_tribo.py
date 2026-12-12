@@ -243,9 +243,10 @@ def solve_jfo_sparse_and_adjoint(c_arr: np.ndarray, grid: Dict[str, np.ndarray],
 
 
 def box_project_continuous(c_arr: np.ndarray, margin: float = 2e-6) -> np.ndarray:
-    """Affinely map c_arr so continuous min/max on [0, 0.5]^2 sits strictly inside [1+margin, 2.5-margin]."""
-    b = check.verify_continuous_bounds(M_ARR, N_ARR, c_arr)
-    hmin, hmax = b["h_min"], b["h_max"]
+    """Affinely map c_arr so continuous min/max on [0, 0.5]^2 is certified strictly inside [1+margin, 2.5-margin]."""
+    g = np.linspace(0.0, 0.5, 129)
+    H = check.eval_h_grid(M_ARR, N_ARR, c_arr, g, g)
+    hmin, hmax = float(np.min(H)), float(np.max(H))
     span = hmax - hmin
     if span < 1e-12:
         out = np.zeros_like(c_arr)
@@ -256,11 +257,17 @@ def box_project_continuous(c_arr: np.ndarray, margin: float = 2e-6) -> np.ndarra
     scale = (target_max - target_min) / span
     out = c_arr * scale
     out[0] = target_min + (c_arr[0] - hmin) * scale
-    # Verify once more after scaling (in case Nelder-Mead shifts slightly)
-    b2 = check.verify_continuous_bounds(M_ARR, N_ARR, out)
-    if not b2["bounds_ok"]:
-        return box_project_continuous(out, margin=margin * 2.0)
-    return out
+    for _ in range(12):
+        b2 = check.verify_continuous_bounds(M_ARR, N_ARR, out)
+        if b2["bounds_ok"]:
+            return out
+        # Shrink slightly toward box midpoint 1.75 until certified by Chebyshev-Bernstein B&B
+        shrink = 1.0 - max(margin, 2e-5)
+        c0 = out[0]
+        out = out * shrink
+        out[0] = 1.75 + (c0 - 1.75) * shrink
+        margin *= 2.0
+    raise RuntimeError("Failed to project texture into certified [1.0, 2.5] box.")
 
 
 def project_pattern_to_k6(fn_xy) -> np.ndarray:

@@ -20,12 +20,12 @@ ENTRIES = [
     ("Circular dimple ($K=6$ proj.)", "baseline/dimple_k6_lift.json", False),
     ("1D bidirectional cosine", "baseline/cos1d_lift.json", False),
     ("Bidirectional lens ($K=6$ proj.)", "baseline/lens_k6_lift.json", False),
-    ("Optimized $K=2$ (5 modes)", "baseline/trig_k2_lift.json", False),
+    ("Optimized $K=2$ (6 modes)", "baseline/trig_k2_lift.json", False),
     ("**Record `TRIBO-JFO-LIFT` ($K=6$, 35 modes)**", "record/record_lift.json", True),
     ("Circular dimple ($K=6$ proj.)", "baseline/dimple_k6_fric.json", False),
     ("1D bidirectional cosine", "baseline/cos1d_fric.json", False),
     ("Bidirectional lens ($K=6$ proj.)", "baseline/lens_k6_fric.json", False),
-    ("Optimized $K=2$ (5 modes)", "baseline/trig_k2_fric.json", False),
+    ("Optimized $K=2$ (6 modes)", "baseline/trig_k2_fric.json", False),
     ("**Record `TRIBO-JFO-FRIC` ($K=6$, 35 modes)**", "record/record_fric.json", True),
 ]
 

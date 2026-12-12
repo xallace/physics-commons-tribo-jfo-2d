@@ -18,13 +18,38 @@ $$\iint_\Omega h^3 |\nabla p|^2\,dx\,dy = \Lambda \iint_{\{p > 0\}} h\,\partial_
 Substituting into the dimensionless runner shear force $F = \iint (\theta/h + \frac{3}{\Lambda} h\theta\,\partial_x p)\,dx\,dy$ yields the exact positive-definite dissipation identity:
 $$F(h) = \iint_\Omega \frac{\theta}{h}\,dx\,dy + \frac{3}{\Lambda^2}\iint_\Omega h^3 |\nabla p|^2\,dx\,dy.$$
 
-### Rigorous Analytical Continuum Bounds (`search/verify_bounds.py`)
-1. **Load-capacity upper bound ($W_{\mathrm{net}}$):** Adding any $x$-independent gauge $c(y)$ (since $\int_0^1 c(y)\,\partial_x p\,dx = 0$) and completing the square in $p_x$:
-   $$\iint_\Omega h^3 p_y^2\,dx\,dy \le \frac{\Lambda^2}{4}\iint_{\{p>0\}} \frac{(h - c(y))^2}{h^3}\,dx\,dy.$$
-   Combining $W_{\mathrm{net}} = \iint (\frac{1}{2} - y) p_y\,dx\,dy$ with pointwise Young's inequality (weight $\alpha(y) > 0$) and analytically maximizing the cubic rational function in $u = 1/h \in [1/2.5, 1]$ on 200 subintervals of $[0, 1/2]$ (replacing $(\frac{1}{2}-y)^2$ by its exact interval maximum $(0.5 - y_k)^2$, zero quadrature error) certifies:
-   $$W_{\mathrm{net}} \le 2.861723 \qquad \forall\text{ measurable } h(x, y) \in [1.0, 2.5].$$
-2. **Friction-coefficient lower bound ($\mu_{\mathrm{eff}} = F / W_{\mathrm{net}}$):** In the cavitated region $\{p = 0\}$, Poiseuille flux from $\{p > 0\}$ is strictly nonnegative into $\{p = 0\}$, so $\partial_x(h\theta) \ge 0$ starting from $\theta = 1, h \ge 1$ at rupture, giving $h\theta \ge 1 \implies \theta/h \ge 1/H_{\max}^2$. Together with $\iint h^3 |\nabla p|^2 \ge 12 W_{\mathrm{net}}^2$ and monotonicity of $W \mapsto 1/(H_{\max}^2 W) + (36/\Lambda^2) W$ on $(0, \Lambda/(6 H_{\max})) = (0, 8.0)$:
-   $$\mu_{\mathrm{eff}}(h) \ge \frac{1}{2.5^2 \cdot 2.861723} + \frac{36}{120^2}\cdot 2.861723 = 0.063065.$$
+### Rigorous Exact-Rational Continuum Bounds (`search/verify_bounds.py`, Revision 1)
+
+*(Revision 1 replaces the Revision 0 bound $W_{\mathrm{net}} \le 2.861723$ / $\mu_{\mathrm{eff}} \ge 0.063065$, which had an invalid $y$-dependent Young weight $\alpha(y)$ applied to a global integral inequality and was looser than the smooth $K = 6$ bounds $W_{\mathrm{net}} < 16/7$ and $\mu_{\mathrm{eff}} > 53/700$.)*
+
+**Exact scope.** The bounds below hold for:
+- **Smooth $K = 6$ bidirectional class** (and any Lipschitz $h \in W^{1,\infty}(\Omega)$ with $1 \le h \le 2.5$, $h(1-x, y) = h(x, y)$, and $h(x, 1-y) = h(x, y)$): **every** weak solution $(p, \theta)$ of the Elrod–Adams / JFO complementarity PDE ($p - p_a \in H^1_0(\Omega)$, $p \ge 0$, $0 \le \theta \le 1$, $p(1-\theta) = 0$ a.e.), with **no** uniqueness assumption on $(p, \theta)$.
+- **Doubly symmetric measurable extension:** all measurable $h \in L^\infty(\Omega)$ with $1 \le h \le 2.5$, $h(1-x, y) = h(x, y)$, and $h(x, 1-y) = h(x, y)$ a.e., over weak solutions $(p, \theta)$ satisfying the physical streamline mass lower bound $h\theta \ge 1$ a.e.
+
+1. **Lemma 1 (Automatic streamline mass bound $h\theta \ge 1$ for Lipschitz textures):**
+   - Testing the weak PDE against $x$-independent $\psi(y) \in H^1_0(0, 1)$ yields $\int_0^1 h^3 p_y\,dx = J_p$ (constant in $y$). Setting $F(y) := \int_0^1 h(x, y)^3 p(x, y)\,dx \in H^1(0, 1) \hookrightarrow C([0, 1])$, we have $F'(y) = J_p + \int_0^1 (3 h_y/h)(h^3 p)\,dx$, so $|F'(y) - J_p| \le M F(y)$ with $M = 3\|\partial_y h/h\|_\infty$. By Gronwall from $y=0$ (if $J_p \ge 0$) or from $y=1$ (if $J_p \le 0$), $F(y) \ge \min(e^{-M y}, e^{-M(1-y)}) p_a > 0$ for all $y \in [0, 1]$. Thus no horizontal streamline $\mathbb{T}^1 \times \{y\}$ can be completely cavitated.
+   - Testing the weak PDE against $\varphi(1 - \min(p/\varepsilon, 1)) \in H^1_0(\Omega)$ for $\varphi \in C^\infty_c(\Omega), \varphi \ge 0$, using Stampacchia's theorem ($\nabla p = 0$ a.e. on $\{p = 0\}$) and letting $\varepsilon \to 0^+$, yields $\partial_x(h\theta) \ge \mathbf{1}_{\{p > 0\}} h_x$ in $\mathcal{D}'(\Omega)$. Since $h\theta = h \ge 1$ on $\{p > 0\}$ and every horizontal slice meets $\{p > 0\}$ on a positive-measure set, $h(x, y)\theta(x, y) \ge 1$ a.e. in $\Omega$.
+
+2. **Part A — Dual-adjoint load-capacity upper bound ($W_{\mathrm{net}}$):**
+   Let $u \in H^1_0(\Omega)$ be the unique weak solution (by Lax–Milgram, unconditionally unique for every measurable $h \in [1, 2.5]$) of $-\nabla \cdot (h^3 \nabla u) = 1$. By $x$- and $y$-symmetry of $h$, $u$ is $x$-even ($u_x$ is $x$-odd) and $y$-even ($u_y$ is $y$-odd). Testing the $u$-equation with $p - p_a$ and the JFO equation with $u$ gives:
+   $$W_{\mathrm{net}} = \iint_\Omega (p - p_a)\,dx\,dy = \iint_\Omega h^3 \nabla u \cdot \nabla p\,dx\,dy = \Lambda \iint_\Omega h\theta\,u_x\,dx\,dy.$$
+   Since $\frac{1+h}{2}$ is $x$-even and $1 \le h\theta \le h$ a.e., $\iint \frac{1+h}{2} u_x = 0$ and $|h\theta - \frac{1+h}{2}| \le \frac{h-1}{2}$ a.e. Testing $-\nabla\cdot(h^3\nabla u) = 1$ against $x$-independent $\psi(y)$ and using $y$-symmetry gives $\int_0^1 h^3 u_y\,dx = \frac{1}{2} - y$. Expanding $\iint h^3(u_y - \frac{1/2 - y}{2 h^3} - b(y)(\frac{1}{2} - y))^2 \ge 0$ against $\iint h^3(u_x^2 + u_y^2) = \iint (\frac{1}{2}-y) u_y$ yields, for any $b \in L^\infty(0, 1)$,
+   $$\iint_\Omega h^3 u_x^2\,dx\,dy \le \frac{1}{4}\iint_\Omega \left(\tfrac{1}{2} - y\right)^2 \frac{(1 - 2 b(y) h^3)^2}{h^3}\,dx\,dy.$$
+   Applying pointwise Young's inequality with a **global constant** $\alpha > 0$ ($\alpha = 192$) and partitioning $[0, 1/2]$ into 200 subintervals $[y_k, y_{k+1}]$ (bounding $(\frac{1}{2}-y)^2 \le (\frac{1}{2}-y_k)^2$ rigorously and certifying each degree-6 polynomial on $[1, 5/2]$ via exact `fractions.Fraction` Bernstein positivity):
+   $$W_{\mathrm{net}} \le \frac{182814531}{100000000} \approx 1.828145 < 1.828146.$$
+
+3. **Part B — Joint direct friction-coefficient lower bound ($\mu_{\mathrm{eff}} = F/W_{\mathrm{net}}$ for $W_{\mathrm{net}} > 0$):**
+   From $F \ge \iint \frac{1}{h^2} + \frac{3}{\Lambda^2}\iint h^3 p_y^2$ and $\iint (\frac{1}{2}-y) h^3 p_y = J_p \int_0^1 (\frac{1}{2}-y)\,dy = 0$ (which holds for **any** constant $\beta_p \in \mathbb{R}$ without assuming uniqueness or $y$-symmetry of $p$), pointwise Young's inequality with global constants $\gamma = 75$ and $\beta_p = \frac{1}{10}$ gives:
+   $$\iint_\Omega h^3 p_y^2\,dx\,dy \ge 2\gamma W_{\mathrm{net}} - \gamma^2 \iint_\Omega \left(\tfrac{1}{2} - y\right)^2 \frac{(1 - \beta_p h^3)^2}{h^3}\,dx\,dy.$$
+   Combining with Part A (global constant $\alpha_\mu = 300$) to bound $F - \mu_0 W_{\mathrm{net}}$ from below and certifying each degree-6 polynomial on $[1, 5/2]$ over 200 subintervals in exact `fractions.Fraction` Bernstein arithmetic yields $F - \frac{187229}{1000000} W_{\mathrm{net}} \ge 1.208 \times 10^{-3} > 0$, hence:
+   $$\mu_{\mathrm{eff}}(h) > \frac{187229}{1000000} = 0.187229 \qquad (\text{for every } W_{\mathrm{net}} > 0).$$
+
+### Certified Global Thickness Check (`check.py`, Revision 1)
+
+Under $u = \cos(2\pi x) \in [-1, 1]$, $v = \cos(2\pi y) \in [-1, 1]$, every $K = 6$ texture is an exact bivariate polynomial $P(u, v) = \sum c_{m,n} T_m(u) T_n(v)$ of bidegree $(6, 6)$. Revision 1 replaces the Revision 0 heuristic `257 x 257` grid + Nelder–Mead check (which missed narrow sub-grid dips such as $h = 1 + (1-t^2)((t-1/160)^2 - 1/40000)$) with a **certified zero-slack Chebyshev–Bernstein branch-and-bound verifier**:
+1. Exact rational Chebyshev-to-Bernstein conversion in `fractions.Fraction` (depth-0 exact fast path certifies `flat` and `cos1d` with zero subdivisions and zero rounding error).
+2. Vectorized outward-rounded De Casteljau subdivision tracking a rigorous floating-point error radius `rad` per box (`|B_exact - B_mid| <= rad`).
+3. Fail-closed acceptance: `bounds_ok = True` ONLY when every sub-box covering $[-1, 1]^2$ is pruned with `min(B_mid) - rad >= 1.0` and `max(B_mid) + rad <= 2.5` (zero tolerance slack). Violating corners are refuted in exact `fractions.Fraction` arithmetic (`h = 1 + (1-t^2)((t-1/160)^2 - 1/40000)` is refuted in `< 2 ms`). All 11 baseline & record certificates certify in `0.4–12 ms`.
 
 ## 2. Discretization Engineering: Why Exact-Face-`h` Matters
 

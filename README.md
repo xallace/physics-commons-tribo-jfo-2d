@@ -35,7 +35,7 @@ Every certificate below is verified deterministically by `python3 -I check.py` (
 | `TRIBO-JFO-LIFT` | Circular dimple ($K=6$ proj.) | `baseline/dimple_k6_lift.json` | 35 | `0.053320` | `0.053321` | `0.64911` | `12.1738` | `40.2%` | — |
 | `TRIBO-JFO-LIFT` | 1D bidirectional cosine | `baseline/cos1d_lift.json` | 2 | `0.298741` | `0.298742` | `0.57760` | `1.9334` | `47.9%` | — |
 | `TRIBO-JFO-LIFT` | Bidirectional lens ($K=6$ proj.) | `baseline/lens_k6_lift.json` | 35 | `0.330463` | `0.330463` | `0.62198` | `1.8822` | `35.4%` | — |
-| `TRIBO-JFO-LIFT` | Adjoint-opt $K=2$ | `baseline/trig_k2_lift.json` | 5 | `0.345426` | `0.345426` | `0.67767` | `1.9618` | `40.7%` | — |
+| `TRIBO-JFO-LIFT` | Adjoint-opt $K=2$ | `baseline/trig_k2_lift.json` | 6 | `0.345426` | `0.345426` | `0.67767` | `1.9618` | `40.7%` | — |
 | **`TRIBO-JFO-LIFT`** | **Record ($K=6$, 35 modes)** | **`record/record_lift.json`** | **35** | **`0.533936`** | **`0.533937`** | `0.74970` | `1.4041` | `24.6%` | **`0.0050%`** |
 | `TRIBO-JFO-FRIC` | Circular dimple ($K=6$ proj.) | `baseline/dimple_k6_fric.json` | 35 | `12.173755` | `0.053321` | `0.64911` | `12.1738` | `40.2%` | — |
 | `TRIBO-JFO-FRIC` | 1D bidirectional cosine | `baseline/cos1d_fric.json` | 2 | `1.933440` | `0.298742` | `0.57760` | `1.9334` | `47.9%` | — |
@@ -45,9 +45,10 @@ Every certificate below is verified deterministically by `python3 -I check.py` (
 - **Pinned 0.1% acceptance cutoffs (`check.py`):**
   - `TRIBO-JFO-LIFT`: `score_pinned >= 0.534470`
   - `TRIBO-JFO-FRIC`: `score_pinned <= 1.223528`
-- **Rigorous analytical continuum bounds (`search/verify_bounds.py`, `record/bounds_summary.json`):**
-  - Over all measurable $h(x, y) \in [1.0, 2.5]$ (both unidirectional and bidirectional):
-    $$W_{\mathrm{net}} \le 2.861723, \qquad \mu_{\mathrm{eff}} \ge 0.063065.$$
+- **Rigorous exact-rational continuum bounds (`search/verify_bounds.py`, `record/bounds_summary.json`):**
+  - For every weak solution of the smooth $K = 6$ bidirectional class (and, more generally, every weak solution satisfying the physical streamline mass lower bound $h\theta \ge 1$ a.e. for doubly symmetric measurable textures $h \in L^\infty(\Omega)$, $1.0 \le h \le 2.5$, $h(1-x, y) = h(x, y)$, $h(x, 1-y) = h(x, y)$ a.e.):
+    $$W_{\mathrm{net}} \le 1.828146 \;\;(\text{exact }\tfrac{182814531}{100000000}), \qquad \mu_{\mathrm{eff}} > 0.187229 \;\;(\text{exact }\tfrac{187229}{1000000}, \text{ for } W_{\mathrm{net}} > 0).$$
+  - **Contribution (b) 10% improvement targets:** $W_{\mathrm{net}} \le 1.645$ (`TRIBO-JFO-LIFT`) and $\mu_{\mathrm{eff}} \ge 0.206$ (`TRIBO-JFO-FRIC`).
 
 ## Quick Start
 
@@ -59,10 +60,10 @@ python3 -I check.py --selftest
 python3 -I check.py record/record_lift.json --refine
 python3 -I check.py record/record_fric.json --refine
 
-# 3. Independently verify the analytical variational upper/lower bounds
-python3 -I search/verify_bounds.py
+# 3. Independently audit the exact-rational continuum bounds (zero floating-point trust)
+python3 -I search/verify_bounds.py --audit
 
-# 4. Run the full 9-test verification & anti-gaming suite
+# 4. Run the full 11-test verification & anti-gaming suite
 python3 -I tests/test_check.py
 
 # 5. Replay all 11 baselines & records
@@ -71,12 +72,12 @@ python3 -I compare.py
 
 ## Repository Contents
 
-- `check.py` — Self-contained deterministic verifier (Python 3 stdlib + NumPy only; Exact-Face-`h` conservative Elrod–Adams / JFO Schur-FFT-RBGS BiCGSTAB active-set Newton solver + continuous `[1.0, 2.5]` box verification).
-- `tests/test_check.py` — 9 independent tests (flat exact solution, linear-Reynolds zero-lift theorem, velocity-reversal symmetry, exact energy/conservation identity, streamline mass monotonicity, `128` vs `256` grid convergence, adversarial between-grid box violation detection, strict schema rejection, and bit-identical CLI replay).
+- `check.py` — Self-contained deterministic verifier (Python 3 stdlib + NumPy only; Exact-Face-`h` conservative Elrod–Adams / JFO Schur-FFT-RBGS BiCGSTAB active-set Newton solver + certified zero-slack Chebyshev–Bernstein branch-and-bound global `[1.0, 2.5]` thickness check with exact-`Fraction` conversion and refutation witnesses).
+- `tests/test_check.py` — 11 independent tests (flat exact solution, linear-Reynolds zero-lift theorem, velocity-reversal symmetry, exact energy/conservation identity, streamline mass monotonicity, `128` vs `256` grid convergence, adversarial sub-grid 1D/2D and $10^{-14}$ certified box violation rejection, strict schema rejection, bit-identical CLI replay, pure-`Fraction` continuum bounds audit, and discrete dual-adjoint identity checks).
 - `baseline/` — Classical and low-bandwidth baseline certificates (`flat`, `dimple_k6`, `cos1d`, `lens_k6`, `trig_k2`).
-- `record/` — Pinned `K=6` record certificates (`record_lift.json`, `record_fric.json`), verified verdicts (`verdict_lift.json`, `verdict_fric.json`), and analytical variational bound witnesses (`bounds_summary.json`).
+- `record/` — Pinned `K=6` record certificates (`record_lift.json`, `record_fric.json`), verified verdicts (`verdict_lift.json`, `verdict_fric.json`), and exact-rational continuum bound witnesses (`bounds_summary.json`).
 - `search/optimize_tribo.py` — Reproducible exact-adjoint multi-start L-BFGS-B optimizer (uses SciPy sparse LU for search speed).
-- `search/verify_bounds.py` — Zero-quadrature-error analytical variational bound certifier (pure Python + NumPy).
+- `search/verify_bounds.py` — Exact-rational (`fractions.Fraction`) dual-adjoint & joint Legendre continuum bound certifier via degree-6 Bernstein positivity (pure Python + NumPy; `--audit` verifies saved certificate in exact $\mathbb{Q}$).
 - `compare.py`, `comparison.json`, `comparison.md` — Full deterministic benchmark comparison.
 - `log.md` — Derivation notes, numerical discretization analysis, and optimization log.
 - `LICENSE` — Apache-2.0 (code) and CC BY 4.0 (documentation and JSON data artifacts).
